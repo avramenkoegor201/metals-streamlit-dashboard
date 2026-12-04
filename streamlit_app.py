@@ -29,7 +29,7 @@ def init_firebase():
 
 init_firebase()
 
-# --- Завантаження та кешування даних ---
+# --- Завантаження та обробка даних ---
 @st.cache_data(ttl=600)
 def load_market_data():
     try:
@@ -38,27 +38,45 @@ def load_market_data():
     except Exception as e:
         return pd.DataFrame(), f"Помилка запиту до Firebase: {e}"
 
-    if not raw_data:
-        return pd.DataFrame(), "Вузол /market_data повернув порожню відповідь (None)."
+    if not raw_data or not isinstance(raw_data, dict):
+        return pd.DataFrame(), "Не вдалося отримати словник даних із вузла /market_data."
 
-    if isinstance(raw_data, dict):
-        df = pd.DataFrame.from_dict(raw_data, orient="index")
-    else:
-        return pd.DataFrame(), f"Неочікуваний формат даних: {type(raw_data)}"
-
+    df = pd.DataFrame.from_dict(raw_data, orient="index")
     df.index = pd.to_datetime(df.index, errors="coerce")
     df = df[df.index.notnull()].sort_index()
 
-    metals = ["Gold", "Silver", "Platinum", "Palladium", "Rhodium", "Iridium", "Ruthenium"]
-    available_metals = [m for m in metals if m in df.columns]
+    # Приводимо всі числові колонки до типу float
+    for col in df.columns:
+        if col != "updated_at_utc":
+            df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    if not available_metals:
-        return pd.DataFrame(), f"Не знайдено стовпців металів. Доступні стовпці: {list(df.columns)}"
+    # Уніфікація назв металів: об'єднуємо історичні дані (AM/PM Fix) та актуальні дані з GitHub Actions
+    unified_df = pd.DataFrame(index=df.index)
 
-    for col in available_metals:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+    metal_mapping = {
+        "Gold": ["Gold", "Gold PM Fix", "Gold AM Fix"],
+        "Silver": ["Silver", "Silver Fix"],
+        "Platinum": ["Platinum", "Platinum PM Fix", "Platinum AM Fix"],
+        "Palladium": ["Palladium", "Palladium PM Fix", "Palladium AM Fix"],
+        "Rhodium": ["Rhodium"],
+        "Iridium": ["Iridium"],
+        "Ruthenium": ["Ruthenium"]
+    }
 
-    return df[available_metals], None
+    for metal_name, source_cols in metal_mapping.items():
+        existing_cols = [c for c in source_cols if c in df.columns]
+        if existing_cols:
+            # Беремо перше доступне ненульове значення по рядку (пріоритет: актуальне -> PM Fix -> AM Fix)
+            series = df[existing_cols[0]].copy()
+            for extra_col in existing_cols[1:]:
+                series = series.combine_first(df[extra_col])
+            if series.notnull().any():
+                unified_df[metal_name] = series
+
+    if unified_df.empty:
+        return pd.DataFrame(), f"Не знайдено даних по металах. Колонки в базі: {list(df.columns)}"
+
+    return unified_df, None
 
 df, error_msg = load_market_data()
 
@@ -90,7 +108,7 @@ selected_metals = st.sidebar.multiselect(
 
 min_date = df.index.min().date()
 max_date = df.index.max().date()
-default_start = max(min_date, max_date - timedelta(days=365))
+default_start = max(min_date, max_date - timedelta(days=365 * 3))  # За замовчуванням останні 3 роки
 
 date_range = st.sidebar.date_input(
     "Оберіть часовий проміжок:",
@@ -128,6 +146,7 @@ st.subheader(f"📈 Динаміка цін з {start_date} по {end_date}")
 
 plot_df = filtered_df.reset_index().rename(columns={"index": "Дата"})
 plot_df_melted = plot_df.melt(id_vars="Дата", var_name="Метал", value_name="Ціна (USD)")
+plot_df_melted = plot_df_melted.dropna(subset=["Ціна (USD)"])
 
 fig = px.line(
     plot_df_melted,
