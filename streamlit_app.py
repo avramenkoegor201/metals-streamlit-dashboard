@@ -5,14 +5,12 @@ import plotly.express as px
 import firebase_admin
 from firebase_admin import credentials, db
 
-# --- Налаштування сторінки ---
 st.set_page_config(
     page_title="Аналітика ринку дорогоцінних металів",
     page_icon="🪙",
     layout="wide"
 )
 
-# --- Підключення до Firebase ---
 def init_firebase():
     if not firebase_admin._apps:
         try:
@@ -29,7 +27,6 @@ def init_firebase():
 
 init_firebase()
 
-# --- Завантаження та обробка даних ---
 @st.cache_data(ttl=600)
 def load_market_data():
     try:
@@ -45,12 +42,10 @@ def load_market_data():
     df.index = pd.to_datetime(df.index, errors="coerce")
     df = df[df.index.notnull()].sort_index()
 
-    # Приводимо всі числові колонки до типу float
     for col in df.columns:
         if col != "updated_at_utc":
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    # Уніфікація назв металів: об'єднуємо історичні дані (AM/PM Fix) та актуальні дані з GitHub Actions
     unified_df = pd.DataFrame(index=df.index)
 
     metal_mapping = {
@@ -80,7 +75,6 @@ def load_market_data():
 
 df, error_msg = load_market_data()
 
-# --- Інтерфейс Dashboard ---
 st.title("🪙 Інформаційна панель: Котирування дорогоцінних металів")
 st.markdown(
     "Інтерактивна візуалізація історичних та актуальних ринкових цін (USD / тройська унція) "
@@ -94,7 +88,6 @@ if error_msg or df.empty:
         st.rerun()
     st.stop()
 
-# --- Бічна панель (Sidebar) з фільтрами ---
 st.sidebar.header("⚙️ Параметри відображення")
 
 all_metals = list(df.columns)
@@ -108,7 +101,7 @@ selected_metals = st.sidebar.multiselect(
 
 min_date = df.index.min().date()
 max_date = df.index.max().date()
-default_start = max(min_date, max_date - timedelta(days=365 * 3))  # За замовчуванням останні 3 роки
+default_start = max(min_date, max_date - timedelta(days=365 * 3))  
 
 date_range = st.sidebar.date_input(
     "Оберіть часовий проміжок:",
@@ -141,7 +134,6 @@ else:
 mask = (df.index.date >= start_date) & (df.index.date <= end_date)
 filtered_df = df.loc[mask, selected_metals].dropna(how="all")
 
-# --- 1. Інтерактивний графік цін ---
 st.subheader(f"📈 Динаміка цін з {start_date} по {end_date}")
 
 plot_df = filtered_df.reset_index().rename(columns={"index": "Дата"})
@@ -169,7 +161,6 @@ st.plotly_chart(fig, use_container_width=True)
 
 st.divider()
 
-# --- 2. Текстове відображення цін за N попередніх днів ---
 st.subheader(f"📋 Ціни за останні {prev_days_count} доступних днів")
 
 recent_df = df[selected_metals].dropna(how="all").tail(prev_days_count).sort_index(ascending=False)
